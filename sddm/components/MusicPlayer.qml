@@ -8,7 +8,18 @@ Rectangle {
     property real scaleFactor: 1.0
     property url musicSource: (typeof config !== "undefined" && config.MusicFile) ? Qt.resolvedUrl(config.MusicFile) : ""
     property bool autoPlay: (typeof config !== "undefined" && config.PlayMusic === "true")
-    property real defaultVolume: (typeof config !== "undefined" && config.Volume && !isNaN(Number(config.Volume))) ? Number(config.Volume) : 0.5
+        property real defaultVolume: {
+        if (typeof config !== "undefined" && config.Volume !== undefined && config.Volume !== null) {
+            var raw = String(config.Volume).trim()
+            if (raw.length > 0) {
+                var parsed = Number(raw)
+                if (isFinite(parsed)) {
+                    return Math.max(0.0, Math.min(1.0, parsed))
+                }
+            }
+        }
+        return 0.5
+    }
     property string trackTitle: "AETHER Atmosphere"
 
     height: Math.round(34 * root.scaleFactor)
@@ -35,7 +46,7 @@ Rectangle {
 
     AudioOutput {
         id: audioOut
-        volume: root.defaultVolume
+        volume: Math.max(0.0, Math.min(1.0, root.defaultVolume))
         muted: false
     }
 
