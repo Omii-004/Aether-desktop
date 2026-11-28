@@ -65,18 +65,32 @@ hyprlock --config ./hyprlock/aether-hyprlock.conf
 ```bash
 ./scripts/install.sh
 ```
-*Creates an automated backup, safely copies the theme, and interactively asks for confirmation before applying any changes.*
+*Runs a staged, atomic pre-installation backup first, cleanly installs the theme without stale file merging, edits only `[Theme] Current=` if present in `/etc/sddm.conf` (or creates `/etc/sddm.conf.d/10-theme-aether.conf`), and links Hyprlock safely without touching external dotfiles.*
 
-**2. Emergency Rollback / Restore:**
+**2. Emergency Rollback / Exact Restore:**
 ```bash
 ./scripts/restore.sh
 ```
-*Immediately restores your previous working SDDM and Hyprlock configurations from the backup archive.*
+*Validates the backup manifest & payloads first, then restores exact pre-installation regular files, directories, permissions, and raw symlinks (including relative/dangling links) across SDDM and Hyprlock.*
 
 **3. Clean Uninstallation:**
 ```bash
 ./scripts/uninstall.sh
 ```
+*Validates `install_manifest.txt` and the matched backup before modifying anything, lists affected targets, and prompts to restore original state. If restoration is declined, AETHER refuses to delete files still referenced by `hyprlock.conf` or active SDDM configs and preserves all pre-existing files.*
+
+### Backup Scope & Storage Location
+
+- **Backup Directory:** `~/.config/aether/backups/<TIMESTAMP>_<PID>/` (with `~/.config/aether/backups/latest` pointing atomically to the newest valid snapshot) and install tracking in `~/.config/aether/install_manifest.txt`.
+- **Snapshotted Targets:** Exact pre-install state (`file`, `symlink`, `dir`, or `none`) for:
+  - `/etc/sddm.conf`, `/etc/sddm.conf.d/`, `/etc/sddm.conf.d/10-theme-aether.conf`, and `/usr/share/sddm/themes/aether`
+  - `~/.config/hypr/hyprlock.conf`, `~/.config/hypr/aether-hyprlock.conf`, `~/.config/hypr/aether-colors.conf`, and `~/.config/hypr/scripts/aether-media-status.sh`
+  - `~/.config/hypr/hyprlock-colors.conf` and external dotfile targets are never modified or conflated with `aether-colors.conf`.
+
+### Recovering Manually or After an Interrupted Install
+
+- **Interrupted install:** Run `./scripts/restore.sh` to roll back immediately, or re-run `./scripts/install.sh` (which detects `INSTALL_STATUS=in_progress` and preserves your clean pre-AETHER baseline backup).
+- **Manual restore:** Copy backed-up payloads directly from `~/.config/aether/backups/latest/` (`.file` entries back to their destination after unlinking any symlink, `.dir` back to `/usr/share/sddm/themes/aether`, and base64-decoded `*_TARGET_B64` strings from `manifest.txt` via `ln -sfn --`). See [Troubleshooting & Recovery](docs/TROUBLESHOOTING.md) for step-by-step instructions.
 
 ---
 
@@ -84,19 +98,18 @@ hyprlock --config ./hyprlock/aether-hyprlock.conf
 
 ```text
 aether-desktop/
-├── sddm/                 # Qt 6 QML SDDM Greeter Theme
-│   ├── theme/            # Centralized QML design tokens (AetherTheme)
-│   ├── components/       # Clock, Inputs, Buttons, Background, Music, Power
-│   └── Main.qml          # Assembled greeter entry point
-├── hyprlock/             # Standalone Hyprlock Configuration
-│   ├── aether-colors.conf# Hyprlock color tokens
+├── sddm/                   # Qt 6 QML SDDM Greeter Theme
+│   ├── theme/              # Centralized QML design tokens (AetherTheme)
+│   ├── components/         # Clock, Inputs, Buttons, Background, Music, Power
+│   └── Main.qml            # Assembled greeter entry point
+├── hyprlock/               # Standalone Hyprlock Configuration
+│   ├── aether-colors.conf  # Hyprlock color tokens
 │   ├── aether-hyprlock.conf
-│   └── scripts/          # Resilient media query script
-├── scripts/              # backup.sh, install.sh, restore.sh, uninstall.sh
-└── docs/                 # TROUBLESHOOTING.md & guides
+│   └── scripts/            # Resilient media query script
+├── scripts/                # lib.sh, backup.sh, install.sh, restore.sh, uninstall.sh
+├── tests/                  # Isolated lifecycle & QML UI regression suites
+└── docs/                   # TROUBLESHOOTING.md & recovery guides
 ```
-
----
 
 ## ✦ License
 
