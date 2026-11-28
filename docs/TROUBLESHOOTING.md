@@ -48,42 +48,38 @@ Type your password to unlock.
 
 ## 3. Backup, Recovery & Rollback
 
-### Q: What is backed up and where are backups stored?
-Before modifying any file, `./scripts/backup.sh` writes an atomic snapshot to:
-- **Backups:** `~/.config/aether/backups/<TIMESTAMP>_<PID>/` (symlinked at `~/.config/aether/backups/latest`)
-- **Manifest:** `~/.config/aether/install_manifest.txt`
+### Q: What is backed up, and what does `restore.sh` restore automatically?
+Before modifying files, `./scripts/backup.sh` writes an atomic staged snapshot to `~/.config/aether/backups/<TIMESTAMP>_<PID>/` (updated via `latest`). On first installation, `./scripts/install.sh` records `BASELINE_BACKUP_PATH` in `~/.config/aether/install_manifest.txt` and links `~/.config/aether/backups/baseline` to that initial pre-AETHER snapshot.
 
-Every destination the installer can replace is snapshotted by exact type (`file`, `symlink`, `dir`, or `none`):
-- **SDDM:** `/etc/sddm.conf`, `/etc/sddm.conf.d/`, `/etc/sddm.conf.d/10-theme-aether.conf`, `/usr/share/sddm/themes/aether`
-- **Hyprlock:** `~/.config/hypr/hyprlock.conf`, `~/.config/hypr/aether-hyprlock.conf`, `~/.config/hypr/aether-colors.conf`, `~/.config/hypr/scripts/aether-media-status.sh`
+- **Restored automatically:**
+  - Regular files, directories (preserving permissions & internal symlinks), and clean removal of AETHER-created paths.
+  - Exact raw symlink pointers (`relative`, `absolute`, and `dangling`).
+  - Target file contents **only** for AETHER-owned paths or symlink targets modified by the installer (`TARGET_MODIFIED_*=true`).
+- **Preserved untouched by default:**
+  - External user dotfiles (`~/dotfiles/.config/hypr/hyprlock.conf`), unmodified user-owned symlink targets (`user_external`), and `~/.config/hypr/hyprlock-colors.conf`.
+  - To explicitly overwrite external targets from a verified backup payload, pass `--restore-external-targets`:
+    ```bash
+    ./scripts/restore.sh --restore-external-targets
+    ```
 
-*(Note: `~/.config/hypr/hyprlock-colors.conf` and external dotfiles targets are left untouched by AETHER.)*
-
-### Q: What if I want to revert completely to my previous theme?
-Run our validated restore script:
-```bash
-./scripts/restore.sh
-# Or target a specific snapshot directory:
-./scripts/restore.sh ~/.config/aether/backups/<TIMESTAMP>_<PID>
-```
-This validates `manifest.txt` and all required payloads first, unlinks AETHER symlinks cleanly without writing through them, and restores exact pre-installation files, symlinks (including relative or dangling links), permissions, and theme directories.
+### Q: What happens if I run `./scripts/install.sh` multiple times before restoring?
+Re-running `./scripts/install.sh` detects your active/interrupted `install_manifest.txt`, validates `BASELINE_BACKUP_PATH`, takes a non-overwriting diagnostic backup (`--no-latest`), and keeps your original pre-AETHER baseline untouched. If `BASELINE_BACKUP_PATH` and `~/.config/aether/backups/baseline` ever disagree, `restore.sh` and `uninstall.sh` abort safely so you can verify and pass `./scripts/restore.sh <BACKUP_DIR>` explicitly.
 
 ### Q: What happens if I run `./scripts/uninstall.sh` and decline restoration (`n`)?
-- If `~/.config/hypr/hyprlock.conf` still points to `~/.config/hypr/aether-hyprlock.conf`, `aether-hyprlock.conf`, `aether-colors.conf`, and `aether-media-status.sh` are **preserved** so your lockscreen does not break.
-- Any pre-existing `/etc/sddm.conf.d/10-theme-aether.conf` or `/usr/share/sddm/themes/aether` is **preserved**, and `/usr/share/sddm/themes/aether` is kept if `/etc/sddm.conf` still sets `Current=aether`.
-- Unreferenced AETHER-created files are removed safely, and `install_manifest.txt` is retained whenever active references remain so you can still restore later.
+- If `~/.config/hypr/hyprlock.conf` still points to `~/.config/hypr/aether-hyprlock.conf`, AETHER Hyprlock files remain intact.
+- Pre-existing `/etc/sddm.conf.d/10-theme-aether.conf`, `/usr/share/sddm/themes/aether`, or overwritten helper files (`aether-colors.conf`, etc.) remain preserved, and `install_manifest.txt` + `baseline` are retained so you can restore later.
+- `/usr/share/sddm/themes/aether` is also preserved if `/etc/sddm.conf` still sets `Current=aether` (quoted or unquoted).
 
-### Q: How do I recover from an interrupted installation?
-- **Automated rollback:** Run `./scripts/restore.sh` directly.
-- **Retry install safely:** Re-running `./scripts/install.sh` detects `INSTALL_STATUS=in_progress` and reuses your clean pre-AETHER baseline backup instead of overwriting it with partial files.
+### Q: What happens if `install_manifest.txt` is missing?
+AETHER never auto-restores solely from `latest` or `baseline`. Both `./scripts/uninstall.sh` and `./scripts/restore.sh` (without an explicit path) validate the candidate backup, display its path and per-target changes, warn if `baseline` and `latest` differ, and require positive `(y/N)` confirmation.
 
 ### Q: How do I restore manually from a TTY (`Ctrl + Alt + F3`) if scripts fail?
 1. Press `Ctrl + Alt + F3` and log in.
-2. Inspect `~/.config/aether/backups/latest/manifest.txt`:
-   - `*_STATE=file`: remove any symlink at the destination (`rm -f <dest>`) and `cp -a ~/.config/aether/backups/latest/<KEY>.file <dest>`.
-   - `*_STATE=dir`: `sudo rm -rf /usr/share/sddm/themes/aether && sudo cp -a ~/.config/aether/backups/latest/AETHER_THEME.dir /usr/share/sddm/themes/aether`.
+2. Inspect `~/.config/aether/backups/baseline/manifest.txt` (or `latest/manifest.txt`):
+   - `*_STATE=file`: remove any symlink (`rm -f <dest>`) and `cp -a ~/.config/aether/backups/baseline/<KEY>.file <dest>`.
+   - `*_STATE=dir`: `sudo rm -rf /usr/share/sddm/themes/aether && sudo cp -a ~/.config/aether/backups/baseline/AETHER_THEME.dir /usr/share/sddm/themes/aether`.
    - `*_STATE=symlink`: decode target (`echo "<TARGET_B64>" | base64 -d`) and recreate (`ln -sfn -- "<target>" <dest>`).
-   - `*_STATE=none`: remove the AETHER-created file/symlink (`rm -rf <dest>`).
+   - `*_STATE=none`: remove the AETHER-created path (`rm -rf <dest>`).
 3. Restart SDDM:
    ```bash
    sudo systemctl restart sddm
@@ -94,4 +90,4 @@ This validates `manifest.txt` and all required payloads first, unlinks AETHER sy
 ./tests/lifecycle/test_lifecycle.sh
 QT_QPA_PLATFORM=offscreen qml6 tests/ui/test_hardening_ui.qml
 ```
-*(All lifecycle tests run strictly inside an isolated `/tmp` sandbox and never modify host `/etc`, `/usr/share`, or `~/.config`.)*
+*(All lifecycle tests execute strictly inside an isolated `/tmp` sandbox and never touch host `/etc`, `/usr/share`, or `~/.config`.)*
