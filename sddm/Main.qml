@@ -26,7 +26,6 @@ Item {
             var bg = (typeof config !== "undefined" && config.BackgroundImage) ? config.BackgroundImage.toLowerCase() : ""
             if (bg.indexOf(".left.") !== -1 || bg.indexOf("_left.") !== -1) return "left"
             if (bg.indexOf(".right.") !== -1 || bg.indexOf("_right.") !== -1) return "right"
-            if (root.width / Math.max(1, root.height) > 1.85) return "left"
             return "center"
         }
         if (root.layoutPosition === "left" || root.layoutPosition === "right") {
@@ -157,7 +156,7 @@ Item {
         Rectangle {
             id: loginCard
             Layout.fillWidth: true
-            Layout.preferredHeight: cardContent.implicitHeight + Math.round(AetherTheme.panelPadding * 1.5 * root.scaleFactor)
+            Layout.preferredHeight: cardContent.implicitHeight + (2 * Math.round(AetherTheme.panelPadding * root.scaleFactor))
             radius: Math.round(AetherTheme.radiusGlass * root.scaleFactor)
             color: AetherTheme.glassSurface
             border.color: AetherTheme.glassBorder
