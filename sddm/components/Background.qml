@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import QtMultimedia
 import "../theme"
 
@@ -6,6 +7,7 @@ Item {
     id: root
 
     property real scaleFactor: 1.0
+    property string layoutPosition: "center"
 
     // Configuration Properties with Safe Defaults
     property string mode: (typeof config !== "undefined" && config.BackgroundMode) ?
@@ -120,29 +122,52 @@ Item {
         visible: opacity > 0.001 && (root.mode === "image" || root.mode === "video")
     }
 
-    // Layer 5: Cinematic Ambient Breathing Glow
-    Rectangle {
+    // Layer 5: Cinematic Ambient Breathing Radial Glow (Boosted luminosity & feathered falloff)
+    Shape {
         id: ambientGlow
-        width: Math.round(680 * root.scaleFactor)
+        width: Math.round(780 * root.scaleFactor)
         height: width
-        radius: width / 2
-        anchors.centerIn: parent
-        color: AetherTheme.accentViolet
-        opacity: 0.055
+        anchors.verticalCenter: parent.verticalCenter
+
+        anchors.horizontalCenter: (root.layoutPosition === "center") ? parent.horizontalCenter : undefined
+        anchors.left: (root.layoutPosition === "left") ? parent.left : undefined
+        anchors.leftMargin: (root.layoutPosition === "left") ? Math.round(AetherTheme.responsiveSideMargin(root.scaleFactor) - 80 * root.scaleFactor) : 0
+        anchors.right: (root.layoutPosition === "right") ? parent.right : undefined
+        anchors.rightMargin: (root.layoutPosition === "right") ? Math.round(AetherTheme.responsiveSideMargin(root.scaleFactor) - 80 * root.scaleFactor) : 0
+
         visible: root.enableGlow
+        opacity: 0.70
+
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: RadialGradient {
+                centerX: ambientGlow.width / 2
+                centerY: ambientGlow.height / 2
+                centerRadius: ambientGlow.width / 2
+                focalX: centerX
+                focalY: centerY
+                GradientStop { position: 0.0; color: "#BB7054C8" }
+                GradientStop { position: 0.4; color: "#667054C8" }
+                GradientStop { position: 0.8; color: "#187054C8" }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+            startX: 0
+            startY: 0
+            PathRectangle { x: 0; y: 0; width: ambientGlow.width; height: ambientGlow.height }
+        }
 
         SequentialAnimation on opacity {
             loops: Animation.Infinite
             running: root.enableGlow && root.visible
 
             NumberAnimation {
-                to: 0.085
-                duration: 4000
+                to: 0.85
+                duration: 3500
                 easing.type: Easing.InOutQuad
             }
             NumberAnimation {
-                to: 0.040
-                duration: 4000
+                to: 0.55
+                duration: 3500
                 easing.type: Easing.InOutQuad
             }
         }
