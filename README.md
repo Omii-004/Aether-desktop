@@ -8,19 +8,19 @@ AETHER replaces the disjointed login and locking experience with a coordinated, 
 
 ## ✦ Key Features
 
-- **Coordinated Visual Identity**: Deep midnight blue (`#080D1C`), glowing violet (`#7054C8`), and soft lavender (`#A99AFF`) palette.
+- **Coordinated Visual Identity**: Deep midnight blue (`#080D1C`), glowing violet (`#7054C8`), soft lavender (`#A99AFF`), and anime glassmorphism with soft white typography (`#E9E8F5`).
 - **SDDM Login Theme (Qt 6)**:
-  - Organic breathing ambient aura.
-  - Cinematic high-contrast clock and date display.
-  - Native SDDM authentication with dynamic error toasts and busy states.
-  - Integrated desktop session selector (Wayland/Hyprland) and power management controls.
-  - Integrated login music player using Qt 6 `AudioOutput` with volume fade-out on login.
-  - Configurable via `theme.conf` without touching QML code.
+  - **Cinematic Artwork Engine**: Supports image, looping video, and fallback gradient backgrounds with 4 fit modes (`Cover`, `Contain`, `Center`, `Fill`), 9-point alignment, and an adjustable contrast scrim.
+  - **Flexible Layout Docking**: Configurable `LayoutPosition` (`center`, `left`, `right`, or `auto`) to prevent UI elements from blocking central anime character art.
+  - **Soft Ambient Radial Aura**: Feathered breathing backlight that tracks the active card position.
+  - **High-Contrast Cinematic Clock**: Responsive typography with ExtraLight date/time hierarchy.
+  - **Native SDDM Authentication**: Safe PAM login with responsive error toast feedback and busy indicators.
+  - **Integrated Audio & Session Bar**: Audio player with volume fade-out on login, session selector, and power controls.
 - **Hyprlock Lockscreen**:
-  - Native PAM authentication with failure indicators.
+  - Native PAM authentication with matched anime glass tokens and 14px rounding.
   - Frosted void background with multi-pass live desktop blur.
   - Now-playing media marquee ticker and clickable media controls (`⟨`, `Ⅱ`, `⟩`).
-  - Resilient design: degrades silently without errors if players or `playerctl` are absent.
+  - Resilient design: degrades cleanly if players or `playerctl` are absent.
 - **Automated Safety & Recovery**:
   - Non-destructive installer using SDDM drop-in configurations (`/etc/sddm.conf.d/`).
   - Mandatory atomic backup before installation.
