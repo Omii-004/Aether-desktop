@@ -121,7 +121,7 @@ check_path_inspectable() {
 snapshot_entry() {
     local prefix="$1" src="$2" bdir="$3" mf="$4" use_sys="${5:-0}"
     local use_priv=0
-    check_path_inspectable "$src" "$use_sys"
+    check_path_inspectable "$src" "$use_sys" || return 1
 
     if [ "$use_sys" = "1" ] && { [ "${EUID}" -ne 0 ] && { [ "${AETHER_TEST_NO_SUDO:-0}" != "1" ] || [ -n "${AETHER_TEST_SUDO_SHIM:-}" ]; }; }; then
         use_priv=1
@@ -129,56 +129,56 @@ snapshot_entry() {
 
     if [ -L "$src" ]; then
         local raw_target target_type="dangling" ownership="user_external"
-        raw_target="$(readlink -- "$src")"
-        set_kv "$mf" "${prefix}_STATE" "symlink"
-        set_kv "$mf" "${prefix}_TARGET_B64" "$(encode_b64 "$raw_target")"
+        raw_target="$(readlink -- "$src")" || return 1
+        set_kv "$mf" "${prefix}_STATE" "symlink" || return 1
+        set_kv "$mf" "${prefix}_TARGET_B64" "$(encode_b64 "$raw_target")" || return 1
         if [ "$use_priv" = "1" ] && [ ! -r "$src" ]; then
-            run_sys cp -P -- "$src" "${bdir}/${prefix}.symlink"
+            run_sys cp -P -- "$src" "${bdir}/${prefix}.symlink" || return 1
         else
-            cp -P -- "$src" "${bdir}/${prefix}.symlink"
+            cp -P -- "$src" "${bdir}/${prefix}.symlink" || return 1
         fi
 
         if [ -e "$src" ]; then
             if [ -d "$src" ]; then
                 local resolved_dir
                 target_type="dir"
-                resolved_dir="$(readlink -f -- "$src")"
-                set_kv "$mf" "${prefix}_RESOLVED_B64" "$(encode_b64 "$resolved_dir")"
+                resolved_dir="$(readlink -f -- "$src")" || return 1
+                set_kv "$mf" "${prefix}_RESOLVED_B64" "$(encode_b64 "$resolved_dir")" || return 1
                 if is_aether_owned_target "$resolved_dir"; then ownership="aether_owned"; fi
             elif [ -f "$src" ]; then
                 local resolved sha
                 target_type="regular"
-                resolved="$(readlink -f -- "$src")"
-                set_kv "$mf" "${prefix}_RESOLVED_B64" "$(encode_b64 "$resolved")"
+                resolved="$(readlink -f -- "$src")" || return 1
+                set_kv "$mf" "${prefix}_RESOLVED_B64" "$(encode_b64 "$resolved")" || return 1
                 if is_aether_owned_target "$resolved"; then ownership="aether_owned"; fi
                 if [ "$use_priv" = "1" ] && needs_priv_read "$resolved"; then
-                    run_sys cp -a -- "$resolved" "${bdir}/${prefix}.target_file"
-                    sha="$(run_sys sha256sum -- "${bdir}/${prefix}.target_file" | awk '{print $1}')"
+                    run_sys cp -a -- "$resolved" "${bdir}/${prefix}.target_file" || return 1
+                    sha="$(run_sys sha256sum -- "${bdir}/${prefix}.target_file" | awk '{print $1}')" || return 1
                 else
-                    cp -a -- "$resolved" "${bdir}/${prefix}.target_file"
-                    sha="$(sha256sum -- "${bdir}/${prefix}.target_file" | awk '{print $1}')"
+                    cp -a -- "$resolved" "${bdir}/${prefix}.target_file" || return 1
+                    sha="$(sha256sum -- "${bdir}/${prefix}.target_file" | awk '{print $1}')" || return 1
                 fi
-                set_kv "$mf" "${prefix}_TARGET_SHA256" "$sha"
+                set_kv "$mf" "${prefix}_TARGET_SHA256" "$sha" || return 1
             fi
         fi
-        set_kv "$mf" "${prefix}_TARGET_TYPE" "$target_type"
-        set_kv "$mf" "${prefix}_TARGET_OWNERSHIP" "$ownership"
+        set_kv "$mf" "${prefix}_TARGET_TYPE" "$target_type" || return 1
+        set_kv "$mf" "${prefix}_TARGET_OWNERSHIP" "$ownership" || return 1
     elif [ -d "$src" ]; then
-        set_kv "$mf" "${prefix}_STATE" "dir"
+        set_kv "$mf" "${prefix}_STATE" "dir" || return 1
         if [ "$use_priv" = "1" ] && needs_priv_read "$src"; then
-            run_sys cp -a -- "$src" "${bdir}/${prefix}.dir"
+            run_sys cp -a -- "$src" "${bdir}/${prefix}.dir" || return 1
         else
-            cp -a -- "$src" "${bdir}/${prefix}.dir"
+            cp -a -- "$src" "${bdir}/${prefix}.dir" || return 1
         fi
     elif [ -e "$src" ]; then
-        set_kv "$mf" "${prefix}_STATE" "file"
+        set_kv "$mf" "${prefix}_STATE" "file" || return 1
         if [ "$use_priv" = "1" ] && needs_priv_read "$src"; then
-            run_sys cp -a -- "$src" "${bdir}/${prefix}.file"
+            run_sys cp -a -- "$src" "${bdir}/${prefix}.file" || return 1
         else
-            cp -a -- "$src" "${bdir}/${prefix}.file"
+            cp -a -- "$src" "${bdir}/${prefix}.file" || return 1
         fi
     else
-        set_kv "$mf" "${prefix}_STATE" "none"
+        set_kv "$mf" "${prefix}_STATE" "none" || return 1
     fi
 }
 
@@ -259,10 +259,10 @@ _tx_staged_swap() {
     stage_path="${dest}.aether_stage"
     bak_path="${dest}.aether_bak"
 
-    _priv_exec "$use_sys" mkdir -p -- "$parent_dir"
-    _tx_check_or_recover "$dest" "$use_sys"
+    _priv_exec "$use_sys" mkdir -p -- "$parent_dir" || return 1
+    _tx_check_or_recover "$dest" "$use_sys" || return 1
 
-    _tx_write_journal "$tx_file" "$use_sys" "staging" "$stage_path" "$bak_path"
+    _tx_write_journal "$tx_file" "$use_sys" "staging" "$stage_path" "$bak_path" || return 1
     if [ "$kind" = "symlink" ]; then
         if ! _priv_exec "$use_sys" ln -sfn -- "$src_or_target" "$stage_path"; then
             _priv_exec "$use_sys" rm -rf -- "$stage_path" "$tx_file" || true
@@ -275,7 +275,10 @@ _tx_staged_swap() {
         fi
     fi
 
-    _tx_write_journal "$tx_file" "$use_sys" "swapping" "$stage_path" "$bak_path"
+    if ! _tx_write_journal "$tx_file" "$use_sys" "swapping" "$stage_path" "$bak_path"; then
+        _priv_exec "$use_sys" rm -rf -- "$stage_path" "$tx_file" || true
+        return 1
+    fi
     if [ -L "$dest" ] || [ -e "$dest" ]; then
         if ! _priv_exec "$use_sys" mv -f -- "$dest" "$bak_path"; then
             _priv_exec "$use_sys" rm -rf -- "$stage_path" "$tx_file" || true
@@ -299,8 +302,8 @@ _tx_staged_swap() {
         return 1
     fi
 
-    _tx_write_journal "$tx_file" "$use_sys" "committed" "$stage_path" "$bak_path"
-    _priv_exec "$use_sys" rm -rf -- "$bak_path" "$tx_file"
+    _tx_write_journal "$tx_file" "$use_sys" "committed" "$stage_path" "$bak_path" || return 1
+    _priv_exec "$use_sys" rm -rf -- "$bak_path" "$tx_file" || return 1
 }
 
 restore_entry() {
@@ -313,7 +316,7 @@ restore_entry() {
             local raw_target_b64 raw_target target_type ownership resolved_b64 resolved target_src modified_flag=""
             raw_target_b64="$(get_kv "$mf" "${prefix}_TARGET_B64")"
             [ -n "$raw_target_b64" ] || { echo "[ERROR] Missing symlink target metadata for ${prefix}" >&2; return 1; }
-            raw_target="$(decode_b64 "$raw_target_b64")"
+            raw_target="$(decode_b64 "$raw_target_b64")" || return 1
             target_type="$(get_kv "$mf" "${prefix}_TARGET_TYPE")"
             ownership="$(get_kv "$mf" "${prefix}_TARGET_OWNERSHIP")"
             resolved_b64="$(get_kv "$mf" "${prefix}_RESOLVED_B64")"
@@ -324,35 +327,35 @@ restore_entry() {
             fi
 
             if [ "$target_type" = "regular" ] && [ -n "$resolved_b64" ]; then
-                resolved="$(decode_b64 "$resolved_b64")"
+                resolved="$(decode_b64 "$resolved_b64")" || return 1
                 if [ "$ownership" = "aether_owned" ] || [ "$modified_flag" = "true" ] || [ "${AETHER_RESTORE_EXTERNAL_TARGETS:-0}" = "1" ]; then
                     [ -f "$target_src" ] || [ "$use_sys" = "1" ] || { echo "[ERROR] Missing symlink target payload: ${target_src}" >&2; return 1; }
-                    _tx_staged_swap "file" "$target_src" "$resolved" "$use_sys"
+                    _tx_staged_swap "file" "$target_src" "$resolved" "$use_sys" || return 1
                 else
                     echo "  [INFO] Preserving user-owned symlink target (${ownership}): ${resolved}"
                 fi
             fi
 
-            _tx_staged_swap "symlink" "$raw_target" "$dest" "$use_sys"
+            _tx_staged_swap "symlink" "$raw_target" "$dest" "$use_sys" || return 1
             ;;
         file)
             local src="${bdir}/${prefix}.file"
             if [ ! -f "$src" ]; then
                 [ "$use_sys" = "1" ] && run_sys test -f "$src" || { echo "[ERROR] Missing backup file payload: ${src}" >&2; return 1; }
             fi
-            _tx_staged_swap "file" "$src" "$dest" "$use_sys"
+            _tx_staged_swap "file" "$src" "$dest" "$use_sys" || return 1
             ;;
         dir)
             local src="${bdir}/${prefix}.dir"
             if [ ! -d "$src" ]; then
                 [ "$use_sys" = "1" ] && run_sys test -d "$src" || { echo "[ERROR] Missing backup directory payload: ${src}" >&2; return 1; }
             fi
-            _tx_staged_swap "dir" "$src" "$dest" "$use_sys"
+            _tx_staged_swap "dir" "$src" "$dest" "$use_sys" || return 1
             ;;
         none)
-            _tx_check_or_recover "$dest" "$use_sys"
+            _tx_check_or_recover "$dest" "$use_sys" || return 1
             if [ -L "$dest" ] || [ -e "$dest" ]; then
-                _priv_exec "$use_sys" rm -rf -- "$dest"
+                _priv_exec "$use_sys" rm -rf -- "$dest" || return 1
             fi
             ;;
         *)
