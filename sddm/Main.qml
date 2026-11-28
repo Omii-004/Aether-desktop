@@ -13,6 +13,28 @@ Item {
 
     readonly property real scaleFactor: Screen.height / 1080
 
+    // Interface layout positioning: "center", "left", "right", or "auto"
+    readonly property string layoutPosition: {
+        if (typeof config !== "undefined" && config.LayoutPosition) {
+            return config.LayoutPosition.toLowerCase()
+        }
+        return "center"
+    }
+
+    readonly property string effectiveLayoutPosition: {
+        if (root.layoutPosition === "auto") {
+            var bg = (typeof config !== "undefined" && config.BackgroundImage) ? config.BackgroundImage.toLowerCase() : ""
+            if (bg.indexOf(".left.") !== -1 || bg.indexOf("_left.") !== -1) return "left"
+            if (bg.indexOf(".right.") !== -1 || bg.indexOf("_right.") !== -1) return "right"
+            if (root.width / Math.max(1, root.height) > 1.85) return "left"
+            return "center"
+        }
+        if (root.layoutPosition === "left" || root.layoutPosition === "right") {
+            return root.layoutPosition
+        }
+        return "center"
+    }
+
     // Escape key safety: quits only in standalone test harness; resets fields in SDDM
     Shortcut {
         sequence: "Escape"
@@ -104,10 +126,18 @@ Item {
     }
 
     // Central Interface
+        // Main Interface Container (Configurable position: Center, Left, Right, Auto)
     ColumnLayout {
-        anchors.centerIn: parent
-        width: Math.round(AetherTheme.panelWidth * root.scaleFactor)
-        spacing: Math.round(14 * root.scaleFactor)
+        id: mainInterface
+        width: AetherTheme.responsiveCardWidth(root.scaleFactor)
+        spacing: Math.round(12 * root.scaleFactor)
+        anchors.verticalCenter: parent.verticalCenter
+
+        anchors.horizontalCenter: (root.effectiveLayoutPosition === "center") ? parent.horizontalCenter : undefined
+        anchors.left: (root.effectiveLayoutPosition === "left") ? parent.left : undefined
+        anchors.leftMargin: (root.effectiveLayoutPosition === "left") ? AetherTheme.responsiveSideMargin(root.scaleFactor) : 0
+        anchors.right: (root.effectiveLayoutPosition === "right") ? parent.right : undefined
+        anchors.rightMargin: (root.effectiveLayoutPosition === "right") ? AetherTheme.responsiveSideMargin(root.scaleFactor) : 0
 
         Clock {
             scaleFactor: root.scaleFactor
@@ -122,26 +152,38 @@ Item {
             Layout.fillWidth: true
         }
 
-        // Login Card
+        // Login Glass Card
         Rectangle {
+            id: loginCard
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(290 * root.scaleFactor)
-            radius: Math.round(AetherTheme.radiusLarge * root.scaleFactor)
-            color: AetherTheme.bgSurfaceTranslucent
-            border.color: AetherTheme.borderGlow
+            Layout.preferredHeight: cardContent.implicitHeight + Math.round(AetherTheme.panelPadding * 1.5 * root.scaleFactor)
+            radius: Math.round(AetherTheme.radiusGlass * root.scaleFactor)
+            color: AetherTheme.glassSurface
+            border.color: AetherTheme.glassBorder
             border.width: 1
 
+            // Subtle inner rim highlight for glassmorphism
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, parent.radius - 1)
+                color: "transparent"
+                border.color: Qt.rgba(1, 1, 1, 0.04)
+                border.width: 1
+            }
+
             ColumnLayout {
+                id: cardContent
                 anchors.fill: parent
                 anchors.margins: Math.round(AetherTheme.panelPadding * root.scaleFactor)
-                spacing: Math.round(14 * root.scaleFactor)
+                spacing: Math.round(12 * root.scaleFactor)
 
                 Text {
                     text: (typeof config !== "undefined" && config.Greeting) ? config.Greeting : "Welcome back"
                     color: AetherTheme.textPrimary
                     font.family: AetherTheme.fontFamily
                     font.pixelSize: Math.round(AetherTheme.fontSizeHeader * root.scaleFactor)
-                    font.weight: Font.Medium
+                    font.weight: AetherTheme.weightHeader
                     Layout.alignment: Qt.AlignHCenter
                 }
 
