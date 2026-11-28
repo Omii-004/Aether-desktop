@@ -123,6 +123,7 @@ Item {
     Background {
         id: bgEngine
         scaleFactor: root.scaleFactor
+        layoutPosition: root.effectiveLayoutPosition
     }
 
     // Central Interface
