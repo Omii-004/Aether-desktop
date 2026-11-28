@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# AETHER — Isolated Lifecycle Regression Test Suite
+# AETHER — Isolated Lifecycle & Reliability Regression Suite
 # Runs strictly inside a temporary sandbox (/tmp) — never touches host files.
 # ==============================================================================
 set -euo pipefail
@@ -73,6 +73,7 @@ setup_case() {
         export AETHER_SYS_ROOT="${CASE_DIR}/sys"
     fi
     export AETHER_TEST_NO_SUDO=1
+    unset AETHER_TEST_SUDO_SHIM AETHER_TEST_FAIL_RENAME_DEST AETHER_RESTORE_EXTERNAL_TARGETS || true
     export AETHER_QT_MULTIMEDIA_DIR="${CASE_DIR}/qtmm"
     mkdir -p -- "${HOME}" "${AETHER_SYS_ROOT}/etc" "${AETHER_SYS_ROOT}/usr/share/sddm/themes" "${AETHER_QT_MULTIMEDIA_DIR}"
     case "${HOME}:${AETHER_SYS_ROOT}" in
@@ -82,8 +83,12 @@ setup_case() {
 }
 
 run_case() {
-    local label="$1" fn="$2"
-    if ("$fn"); then
+    local label="$1" fn="$2" rc=0
+    set +e
+    ( set -euo pipefail; "$fn" )
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ]; then
         echo "[PASS] ${label}"
         PASS_COUNT=$((PASS_COUNT + 1))
     else
@@ -115,7 +120,7 @@ test_02_existing_regular_hyprlock() {
     "${SCRIPTS_DIR}/restore.sh" >/dev/null
     assert_file_content "${HOME}/.config/hypr/hyprlock.conf" $'# original regular\ngeneral { hide_cursor = true }' "regular file restored"
     assert_eq "$(stat -c '%a' "${HOME}/.config/hypr/hyprlock.conf")" "640" "permissions preserved"
-    assert_absent "${HOME}/.config/hypr/aether-hyprlock.conf" "aether-hyprlock.conf not leaked or written through"
+    assert_absent "${HOME}/.config/hypr/aether-hyprlock.conf" "aether-hyprlock.conf removed"
 }
 
 # 3. Existing Hyprlock symlink -> original symlink and target preserved
@@ -125,10 +130,10 @@ test_03_existing_hyprlock_symlink() {
     printf '# dotfiles master\n' > "${CASE_DIR}/dotfiles/hyprlock.conf"
     ln -s -- "${CASE_DIR}/dotfiles/hyprlock.conf" "${HOME}/.config/hypr/hyprlock.conf"
     printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
-    assert_file_content "${CASE_DIR}/dotfiles/hyprlock.conf" "# dotfiles master" "dotfile target untouched by install"
+    printf '# user edited dotfiles later\n' > "${CASE_DIR}/dotfiles/hyprlock.conf"
     "${SCRIPTS_DIR}/restore.sh" >/dev/null
     assert_symlink_target "${HOME}/.config/hypr/hyprlock.conf" "${CASE_DIR}/dotfiles/hyprlock.conf" "symlink target restored"
-    assert_file_content "${CASE_DIR}/dotfiles/hyprlock.conf" "# dotfiles master" "dotfile target preserved"
+    assert_file_content "${CASE_DIR}/dotfiles/hyprlock.conf" "# user edited dotfiles later" "external dotfiles edits preserved"
 }
 
 # 4. Existing SDDM theme -> original directory restored exactly (no stale merge)
@@ -220,7 +225,7 @@ test_09_existing_color_config() {
     assert_file_content "${HOME}/.config/hypr/hyprlock-colors.conf" "# externally updated 43pr colors" "hyprlock-colors.conf untouched"
 }
 
-# 10. Interrupted installation + partial install recovery -> original state intact
+# 10. Interrupted installation + partial install recovery -> original baseline recovered
 test_10_interrupted_install() {
     setup_case "t10"
     local tdir="${AETHER_SYS_ROOT}/usr/share/sddm/themes/aether"
@@ -232,15 +237,15 @@ test_10_interrupted_install() {
     "${SCRIPTS_DIR}/backup.sh" >/dev/null
     local bpath
     bpath="$(readlink -f -- "${HOME}/.config/aether/backups/latest")"
+    ln -sfn -- "${bpath}" "${HOME}/.config/aether/backups/baseline"
     mkdir -p -- "${HOME}/.config/aether"
     cat <<EOF > "${HOME}/.config/aether/install_manifest.txt"
 INSTALL_STATUS=in_progress
+BASELINE_BACKUP_PATH=${bpath}
 BACKUP_PATH=${bpath}
 EOF
-    # Simulate partial overwrite before interruption
     rm -rf -- "${tdir}" && mkdir -p -- "${tdir}" && printf 'partial aether\n' > "${tdir}/Main.qml"
 
-    # Retry install after interruption -> must preserve original clean baseline
     printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
     printf 'y\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
     assert_file_content "${tdir}/marker.txt" "original theme" "original theme recovered across interrupted retry"
@@ -255,15 +260,12 @@ test_11_uninstall_without_restore() {
     printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
     printf 'n\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
 
-    # hyprlock.conf still points to aether-hyprlock.conf -> helper files MUST remain intact
     assert_symlink_target "${HOME}/.config/hypr/hyprlock.conf" "${HOME}/.config/hypr/aether-hyprlock.conf" "symlink intact"
     [ -f "${HOME}/.config/hypr/aether-hyprlock.conf" ]
     [ -f "${HOME}/.config/hypr/aether-colors.conf" ]
     [ -x "${HOME}/.config/hypr/scripts/aether-media-status.sh" ]
-    # Pre-existing drop-in MUST remain intact
     assert_file_content "${AETHER_SYS_ROOT}/etc/sddm.conf.d/10-theme-aether.conf" $'[Theme]\nCurrent=maya' "pre-existing dropin kept"
 
-    # Once user removes hyprlock symlink manually and declines restore again -> safe cleanup
     rm -f -- "${HOME}/.config/hypr/hyprlock.conf"
     printf 'n\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
     assert_absent "${HOME}/.config/hypr/aether-hyprlock.conf" "unreferenced helper cleaned"
@@ -283,7 +285,7 @@ test_12_repeated_uninstall() {
     assert_absent "${HOME}/.config/hypr/hyprlock.conf" "clean after repeated uninstall"
 }
 
-# 13. Paths containing spaces (HOME, sysroot, symlink targets, theme files)
+# 13. Paths containing spaces
 test_13_paths_with_spaces() {
     setup_case "t13" "spaces"
     mkdir -p -- "${HOME}/.config/hypr" "${CASE_DIR}/my dots dir" "${AETHER_SYS_ROOT}/usr/share/sddm/themes/aether"
@@ -331,7 +333,7 @@ test_15_missing_backup_dirs() {
     [ -f "${HOME}/.config/hypr/aether-hyprlock.conf" ]
 }
 
-# 16. Invalid / incomplete manifests -> rejected before modifying files
+# 16. Invalid & incomplete manifests + target checksum tamper detection
 test_16_invalid_manifests() {
     setup_case "t16"
     mkdir -p -- "${HOME}/.config/hypr" "${HOME}/.config/aether"
@@ -343,12 +345,19 @@ test_16_invalid_manifests() {
     fi
     assert_file_content "${HOME}/.config/hypr/aether-hyprlock.conf" "sentinel" "files untouched on bad install manifest"
 
-    # Now test incomplete backup manifest
     rm -f -- "${HOME}/.config/aether/install_manifest.txt"
     rm -f -- "${HOME}/.config/hypr/aether-hyprlock.conf"
+    ln -s -- "${CASE_DIR}/target.conf" "${HOME}/.config/hypr/hyprlock.conf"
+    printf 'orig_target\n' > "${CASE_DIR}/target.conf"
     printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
     local bdir
-    bdir="$(readlink -f -- "${HOME}/.config/aether/backups/latest")"
+    bdir="$(readlink -f -- "${HOME}/.config/aether/backups/baseline")"
+    # Tamper target payload checksum
+    printf 'corrupted_payload\n' > "${bdir}/HYPRLOCK_CONF.target_file"
+    if "${SCRIPTS_DIR}/restore.sh" "${bdir}" >/dev/null 2>&1; then
+        fail_msg "restore.sh accepted corrupted target payload checksum"
+        return 1
+    fi
     sed -i '/^BACKUP_COMPLETE=/d' "${bdir}/manifest.txt"
     if "${SCRIPTS_DIR}/restore.sh" "${bdir}" >/dev/null 2>&1; then
         fail_msg "restore.sh accepted incomplete backup manifest"
@@ -360,7 +369,6 @@ test_16_invalid_manifests() {
 # 17. Permission failures -> backup aborts cleanly before install mutates files
 test_17_permission_failures() {
     if [ "${EUID}" -eq 0 ]; then
-        echo "  [INFO] Skipping chmod 000 permission test under UID 0"
         return 0
     fi
     setup_case "t17"
@@ -377,9 +385,282 @@ test_17_permission_failures() {
     assert_file_content "${AETHER_SYS_ROOT}/etc/sddm.conf" $'[Theme]\nCurrent=orig' "original sddm.conf untouched"
 }
 
+# 18. Symlink target ownership: user-owned in ~/.config/hypr preserved; AETHER-owned restored
+test_18_symlink_ownership() {
+    setup_case "t18"
+    mkdir -p -- "${HOME}/.config/hypr"
+    printf 'user custom file\n' > "${HOME}/.config/hypr/my-custom.conf"
+    ln -s -- "my-custom.conf" "${HOME}/.config/hypr/hyprlock.conf"
+
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    local bdir bmf
+    bdir="$(readlink -f -- "${HOME}/.config/aether/backups/baseline")"
+    bmf="${bdir}/manifest.txt"
+    source "${SCRIPTS_DIR}/lib.sh"
+    assert_eq "$(get_kv "${bmf}" "HYPRLOCK_CONF_TARGET_OWNERSHIP")" "user_external" "user file inside ~/.config/hypr not inferred AETHER-owned"
+
+    # Simulate user modifying their own file while AETHER is installed
+    printf 'user edited custom\n' > "${HOME}/.config/hypr/my-custom.conf"
+    "${SCRIPTS_DIR}/restore.sh" >/dev/null
+    assert_symlink_target "${HOME}/.config/hypr/hyprlock.conf" "my-custom.conf" "relative link restored"
+    assert_file_content "${HOME}/.config/hypr/my-custom.conf" "user edited custom" "user-owned local file preserved"
+
+    # AETHER-owned symlink target + explicit --restore-external-targets opt-in check
+    setup_case "t18b"
+    mkdir -p -- "${HOME}/.config/hypr" "${CASE_DIR}/original"
+    printf 'preexisting aether target\n' > "${HOME}/.config/hypr/aether-hyprlock.conf"
+    ln -s -- "${HOME}/.config/hypr/aether-hyprlock.conf" "${HOME}/.config/hypr/hyprlock.conf"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    "${SCRIPTS_DIR}/restore.sh" >/dev/null
+    assert_file_content "${HOME}/.config/hypr/aether-hyprlock.conf" "preexisting aether target" "AETHER-owned symlink target restored"
+}
+
+# 19. Mandatory relative/absolute/external target restoration opt-in (--restore-external-targets)
+test_19_external_target_opt_in() {
+    setup_case "t19"
+    source "${SCRIPTS_DIR}/lib.sh"
+    aether_init_paths
+    local orig="${CASE_DIR}/original" bdir="${CASE_DIR}/backup" ext="${CASE_DIR}/external"
+    mkdir -p -- "${orig}" "${bdir}" "${ext}"
+    local mf="${bdir}/manifest.txt"
+
+    printf 'ORIG_REL\n' > "${orig}/target.conf"
+    chmod 0640 "${orig}/target.conf"
+    ln -s -- "target.conf" "${orig}/link_rel.conf"
+
+    printf 'ORIG_ABS\n' > "${orig}/abs_target.conf"
+    ln -s -- "${orig}/abs_target.conf" "${orig}/link_abs.conf"
+
+    printf 'ORIG_EXT\n' > "${ext}/ext_target.conf"
+    ln -s -- "${ext}/ext_target.conf" "${orig}/link_ext.conf"
+
+    # Initialize manifest with all 8 standard keys + ENTRY_* keys
+    "${SCRIPTS_DIR}/backup.sh" >/dev/null
+    cp -a -- "$(readlink -f -- "${LATEST_LINK}")/." "${bdir}/"
+    snapshot_entry "REL" "${orig}/link_rel.conf" "${bdir}" "${mf}" 0
+    snapshot_entry "ABS" "${orig}/link_abs.conf" "${bdir}" "${mf}" 0
+    snapshot_entry "EXT" "${orig}/link_ext.conf" "${bdir}" "${mf}" 0
+
+    printf 'MODIFIED_REL\n' > "${orig}/target.conf"
+    printf 'MODIFIED_ABS\n' > "${orig}/abs_target.conf"
+    printf 'MODIFIED_EXT\n' > "${ext}/ext_target.conf"
+    ln -sfn -- "/bad" "${orig}/link_rel.conf"
+    ln -sfn -- "/bad" "${orig}/link_abs.conf"
+    ln -sfn -- "/bad" "${orig}/link_ext.conf"
+
+    # Default restore_entry preserves user targets
+    AETHER_RESTORE_EXTERNAL_TARGETS=0 restore_entry "REL" "${orig}/link_rel.conf" "${bdir}" "${mf}" 0
+    assert_symlink_target "${orig}/link_rel.conf" "target.conf" "raw rel link restored"
+    assert_file_content "${orig}/target.conf" "MODIFIED_REL" "default preserves user rel target"
+
+    # Explicit opt-in restores all external targets & modes
+    AETHER_RESTORE_EXTERNAL_TARGETS=1 restore_entry "REL" "${orig}/link_rel.conf" "${bdir}" "${mf}" 0
+    AETHER_RESTORE_EXTERNAL_TARGETS=1 restore_entry "ABS" "${orig}/link_abs.conf" "${bdir}" "${mf}" 0
+    AETHER_RESTORE_EXTERNAL_TARGETS=1 restore_entry "EXT" "${orig}/link_ext.conf" "${bdir}" "${mf}" 0
+    assert_symlink_target "${orig}/link_rel.conf" "target.conf" "raw rel link intact"
+    assert_symlink_target "${orig}/link_abs.conf" "${orig}/abs_target.conf" "raw abs link intact"
+    assert_symlink_target "${orig}/link_ext.conf" "${ext}/ext_target.conf" "raw ext link intact"
+    assert_file_content "${orig}/target.conf" "ORIG_REL" "opt-in restores rel target"
+    assert_eq "$(stat -c '%a' "${orig}/target.conf")" "640" "opt-in preserves target mode"
+    assert_file_content "${orig}/abs_target.conf" "ORIG_ABS" "opt-in restores abs target"
+    assert_file_content "${ext}/ext_target.conf" "ORIG_EXT" "opt-in restores external target"
+}
+
+# 20. Repeated installation + baseline restoration + mismatch guard
+test_20_reinstall_and_baseline_authority() {
+    setup_case "t20"
+    mkdir -p -- "${HOME}/.config/hypr" "${CASE_DIR}/dots"
+    printf '[Theme]\nCurrent=genshin-sddm-theme\n' > "${AETHER_SYS_ROOT}/etc/sddm.conf"
+    printf '# dots\n' > "${CASE_DIR}/dots/hyprlock.conf"
+    ln -s -- "${CASE_DIR}/dots/hyprlock.conf" "${HOME}/.config/hypr/hyprlock.conf"
+    source "${SCRIPTS_DIR}/lib.sh"
+    aether_init_paths
+
+    printf 'y\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    local b1
+    b1="$(get_kv "${MANIFEST_LOG}" "BASELINE_BACKUP_PATH")"
+
+    # 2nd installation + manual backup shifting 'latest'
+    printf 'y\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    assert_eq "$(get_kv "${MANIFEST_LOG}" "BASELINE_BACKUP_PATH")" "${b1}" "baseline preserved on reinstall"
+    "${SCRIPTS_DIR}/backup.sh" >/dev/null
+
+    # Simulate baseline symlink mismatch -> must stop safely!
+    ln -sfn -- "${CASE_DIR}/wrong_target" "${BASELINE_LINK}"
+    if "${SCRIPTS_DIR}/restore.sh" >/dev/null 2>&1; then
+        fail_msg "restore.sh did not abort on baseline pointer mismatch"
+        return 1
+    fi
+    if printf 'y\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null 2>&1; then
+        fail_msg "uninstall.sh did not abort on baseline pointer mismatch"
+        return 1
+    fi
+
+    # Fix pointer back to b1 -> full restoration succeeds & clears baseline link/manifest
+    ln -sfn -- "${b1}" "${BASELINE_LINK}"
+    "${SCRIPTS_DIR}/restore.sh" >/dev/null
+    assert_eq "$(sddm_get_theme_current "${AETHER_SYS_ROOT}/etc/sddm.conf")" "genshin-sddm-theme" "sddm baseline restored"
+    assert_symlink_target "${HOME}/.config/hypr/hyprlock.conf" "${CASE_DIR}/dots/hyprlock.conf" "hyprlock baseline restored"
+    assert_absent "${BASELINE_LINK}" "baseline pointer cleaned after full restore"
+    assert_absent "${MANIFEST_LOG}" "manifest cleaned after full restore"
+}
+
+# 21. Declined uninstall with overwritten pre-existing file preserves manifest & recovers later
+test_21_declined_uninstall_preexisting_manifest() {
+    setup_case "t21"
+    mkdir -p -- "${HOME}/.config/hypr"
+    printf 'user_orig_colors\n' > "${HOME}/.config/hypr/aether-colors.conf"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    rm -f -- "${HOME}/.config/hypr/hyprlock.conf"
+
+    printf 'n\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
+    [ -f "${HOME}/.config/aether/install_manifest.txt" ] || { fail_msg "manifest deleted while overwritten pre-existing file kept"; return 1; }
+    [ -L "${HOME}/.config/aether/backups/baseline" ] || { fail_msg "baseline pointer deleted prematurely"; return 1; }
+
+    printf 'y\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
+    assert_file_content "${HOME}/.config/hypr/aether-colors.conf" "user_orig_colors" "later uninstall recovered original file"
+    assert_absent "${HOME}/.config/aether/install_manifest.txt" "manifest cleared after final restore"
+}
+
+# 22. Installer EOF at both prompts
+test_22_installer_eof() {
+    setup_case "t22a"
+    "${SCRIPTS_DIR}/install.sh" </dev/null >/dev/null
+    source "${SCRIPTS_DIR}/lib.sh" && aether_init_paths
+    assert_eq "$(get_kv "${MANIFEST_LOG}" "INSTALL_STATUS")" "complete" "EOF on prompt 1 completes safely"
+    "${SCRIPTS_DIR}/restore.sh" >/dev/null
+
+    setup_case "t22b"
+    printf 'n\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    source "${SCRIPTS_DIR}/lib.sh" && aether_init_paths
+    assert_eq "$(get_kv "${MANIFEST_LOG}" "INSTALL_STATUS")" "complete" "EOF on prompt 2 completes safely"
+    "${SCRIPTS_DIR}/restore.sh" >/dev/null
+}
+
+# 23. Quoted SDDM INI values
+test_23_quoted_sddm_ini() {
+    setup_case "t23"
+    source "${SCRIPTS_DIR}/lib.sh"
+    cat <<'EOF' > "${AETHER_SYS_ROOT}/etc/sddm.conf"
+[Autologin]
+Current="keep_quoted"
+
+[Theme]
+Current="genshin-sddm-theme"
+EOF
+    assert_eq "$(sddm_get_theme_current "${AETHER_SYS_ROOT}/etc/sddm.conf")" "genshin-sddm-theme" "double quotes stripped"
+    printf '[Theme]\nCurrent='\''aether'\'' # inline comment\n' > "${CASE_DIR}/single.conf"
+    assert_eq "$(sddm_get_theme_current "${CASE_DIR}/single.conf")" "aether" "single quotes stripped"
+
+    printf 'y\nn\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    printf '[Theme]\nCurrent="aether"\n' > "${AETHER_SYS_ROOT}/etc/sddm.conf"
+    printf 'n\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
+    [ -d "${AETHER_SYS_ROOT}/usr/share/sddm/themes/aether" ] || { fail_msg "theme removed despite quoted Current=\"aether\""; return 1; }
+    "${SCRIPTS_DIR}/restore.sh" >/dev/null
+    grep -q '^Current="genshin-sddm-theme"$' "${AETHER_SYS_ROOT}/etc/sddm.conf"
+}
+
+# 24. Crash-safe swap rollback, interrupted swap recovery, and unknown temp safety
+test_24_crash_safe_swaps() {
+    setup_case "t24"
+    source "${SCRIPTS_DIR}/lib.sh"
+    aether_init_paths
+    local orig="${CASE_DIR}/orig" bdir="${CASE_DIR}/bak" mf="${CASE_DIR}/bak/manifest.txt"
+    mkdir -p -- "${orig}" "${bdir}"
+    printf 'OLD_CONTENT\n' > "${orig}/item.conf"
+    snapshot_entry "ITEM" "${orig}/item.conf" "${bdir}" "${mf}" 0
+
+    # Case A: Fail rename step -> must roll back active dest intact
+    printf 'ACTIVE_CONTENT\n' > "${orig}/item.conf"
+    export AETHER_TEST_FAIL_RENAME_DEST="${orig}/item.conf"
+    if restore_entry "ITEM" "${orig}/item.conf" "${bdir}" "${mf}" 0 2>/dev/null; then
+        fail_msg "expected simulated swap rename failure"
+        return 1
+    fi
+    unset AETHER_TEST_FAIL_RENAME_DEST
+    assert_file_content "${orig}/item.conf" "ACTIVE_CONTENT" "failed swap rolled back active dest"
+    assert_absent "${orig}/item.conf.aether_tx" "journal cleaned after rollback"
+
+    # Case B: Simulated crash during TX_PHASE=swapping (dest moved to .aether_bak, dest absent)
+    mv -- "${orig}/item.conf" "${orig}/item.conf.aether_bak"
+    printf 'staged_garbage\n' > "${orig}/item.conf.aether_stage"
+    cat <<EOF > "${orig}/item.conf.aether_tx"
+AETHER_TX=1
+TX_PHASE=swapping
+STAGE_PATH=${orig}/item.conf.aether_stage
+BAK_PATH=${orig}/item.conf.aether_bak
+EOF
+    restore_entry "ITEM" "${orig}/item.conf" "${bdir}" "${mf}" 0
+    assert_file_content "${orig}/item.conf" "OLD_CONTENT" "crashed swap recovered and restored"
+
+    # Case C: Unknown temporary file without .aether_tx -> refuse to touch
+    printf 'DO_NOT_DELETE\n' > "${orig}/item.conf.aether_bak"
+    if restore_entry "ITEM" "${orig}/item.conf" "${bdir}" "${mf}" 0 2>/dev/null; then
+        fail_msg "restore_entry deleted unknown temp path without journal"
+        return 1
+    fi
+    assert_file_content "${orig}/item.conf.aether_bak" "DO_NOT_DELETE" "unknown temp file preserved"
+}
+
+# 25. Nested unreadable directories: source never chmod-ed + privileged shim routing verified
+test_25_nested_root_simulation() {
+    if [ "${EUID}" -eq 0 ]; then
+        return 0
+    fi
+    setup_case "t25"
+    local tdir="${AETHER_SYS_ROOT}/usr/share/sddm/themes/aether"
+    mkdir -p -- "${tdir}/nested_secret"
+    printf '// root file\n' > "${tdir}/nested_secret/secret.qml"
+    chmod 000 "${tdir}/nested_secret"
+
+    # Unprivileged backup without shim must fail cleanly without altering source perms
+    if "${SCRIPTS_DIR}/backup.sh" >/dev/null 2>&1; then
+        chmod 755 "${tdir}/nested_secret"
+        fail_msg "unprivileged backup should fail on nested 000 dir"
+        return 1
+    fi
+    assert_eq "$(stat -c '%a' "${tdir}/nested_secret")" "0" "source nested dir permissions never modified"
+    assert_eq "$(find "${HOME}/.config/aether/backups" -name '*.staging' | wc -l)" "0" "staging cleaned on nested failure"
+
+    # With isolated privilege shim: verify needs_priv_read triggers run_sys (without chmod on source!)
+    cat <<EOF > "${CASE_DIR}/sudo_shim.sh"
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${CASE_DIR}/shim_calls.log"
+exit 42
+EOF
+    chmod +x "${CASE_DIR}/sudo_shim.sh"
+    export AETHER_TEST_SUDO_SHIM="${CASE_DIR}/sudo_shim.sh"
+    if "${SCRIPTS_DIR}/backup.sh" >/dev/null 2>&1; then
+        fail_msg "expected shim exit 42"
+        return 1
+    fi
+    chmod 755 "${tdir}/nested_secret"
+    grep -q "cp -a -- ${tdir}" "${CASE_DIR}/shim_calls.log"
+    ! grep -q "chmod" "${CASE_DIR}/shim_calls.log"
+}
+
+# 26. Missing manifest with validated backup -> requires positive confirmation
+test_26_missing_manifest_confirmation() {
+    setup_case "t26"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    rm -f -- "${HOME}/.config/aether/install_manifest.txt"
+
+    # Declined -> exit non-zero, zero files changed
+    if printf 'n\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null 2>&1; then
+        fail_msg "missing-manifest decline should abort safely"
+        return 1
+    fi
+    assert_symlink_target "${HOME}/.config/hypr/hyprlock.conf" "${HOME}/.config/hypr/aether-hyprlock.conf" "not auto-restored on decline"
+
+    # Explicitly confirmed ('y') -> restores validated backup cleanly
+    printf 'y\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
+    assert_absent "${HOME}/.config/hypr/hyprlock.conf" "restored only after explicit confirmation"
+    assert_absent "${HOME}/.config/aether/backups/baseline" "baseline link cleared"
+}
+
 run_case "01. No existing Hyprlock config" test_01_no_existing_hyprlock
 run_case "02. Existing regular Hyprlock config" test_02_existing_regular_hyprlock
-run_case "03. Existing Hyprlock symlink" test_03_existing_hyprlock_symlink
+run_case "03. Existing Hyprlock symlink (external preserved)" test_03_existing_hyprlock_symlink
 run_case "04. Existing SDDM theme directory preserved" test_04_existing_sddm_theme
 run_case "05. No existing SDDM theme removed" test_05_no_existing_sddm_theme
 run_case "06. Existing SDDM main config scoped & restored" test_06_existing_sddm_main_conf
@@ -392,8 +673,17 @@ run_case "12. Repeated uninstall safety" test_12_repeated_uninstall
 run_case "13. Paths containing spaces" test_13_paths_with_spaces
 run_case "14. Symlink edge cases (dangling, relative, sddm.conf)" test_14_symlink_edge_cases
 run_case "15. Missing backup directories" test_15_missing_backup_dirs
-run_case "16. Invalid & incomplete manifests" test_16_invalid_manifests
+run_case "16. Invalid, incomplete, & checksum-tampered manifests" test_16_invalid_manifests
 run_case "17. Permission failure aborts cleanly" test_17_permission_failures
+run_case "18. Symlink target ownership (user local preserved vs AETHER owned)" test_18_symlink_ownership
+run_case "19. Mandatory target restoration opt-in (--restore-external-targets)" test_19_external_target_opt_in
+run_case "20. Repeated install, baseline preservation, & mismatch guard" test_20_reinstall_and_baseline_authority
+run_case "21. Declined uninstall retains manifest for overwritten files" test_21_declined_uninstall_preexisting_manifest
+run_case "22. Installer EOF safe handling at both prompts" test_22_installer_eof
+run_case "23. Quoted SDDM INI values normalized & protected" test_23_quoted_sddm_ini
+run_case "24. Crash-safe swap rollback, recovery, & unknown temp protection" test_24_crash_safe_swaps
+run_case "25. Nested unreadable dirs preserve perms & route privileged read" test_25_nested_root_simulation
+run_case "26. Missing manifest requires explicit confirmation" test_26_missing_manifest_confirmation
 
 echo ""
 echo "Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed."
