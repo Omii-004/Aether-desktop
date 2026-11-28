@@ -65,34 +65,37 @@ hyprlock --config ./hyprlock/aether-hyprlock.conf
 ```bash
 ./scripts/install.sh
 ```
-*Runs a staged, atomic pre-installation backup first, cleanly installs the theme without stale file merging, edits only `[Theme] Current=` if present in `/etc/sddm.conf` (or creates `/etc/sddm.conf.d/10-theme-aether.conf`), and links Hyprlock safely without touching external dotfiles.*
+*Runs a staged pre-installation backup first (preserving `BASELINE_BACKUP_PATH` across re-installations and interrupted retries), cleanly installs the theme, edits only `[Theme] Current=` if present in `/etc/sddm.conf` (or creates `/etc/sddm.conf.d/10-theme-aether.conf`), and links Hyprlock safely without modifying external dotfiles.*
 
 **2. Emergency Rollback / Exact Restore:**
 ```bash
 ./scripts/restore.sh
+# Explicit opt-in only if you also want saved user-owned/external symlink target files overwritten:
+./scripts/restore.sh --restore-external-targets
 ```
-*Validates the backup manifest & payloads first, then restores exact pre-installation regular files, directories, permissions, and raw symlinks (including relative/dangling links) across SDDM and Hyprlock.*
+*Validates authoritative `BASELINE_BACKUP_PATH`, SHA-256 symlink target payloads, and backup manifests first, then performs crash-safe staged swaps (with rollback on failure and `.aether_tx` recovery).*
 
 **3. Clean Uninstallation:**
 ```bash
 ./scripts/uninstall.sh
 ```
-*Validates `install_manifest.txt` and the matched backup before modifying anything, lists affected targets, and prompts to restore original state. If restoration is declined, AETHER refuses to delete files still referenced by `hyprlock.conf` or active SDDM configs and preserves all pre-existing files.*
+*Verifies manifest and baseline consistency first. If restoration is declined, AETHER protects active Hyprlock/SDDM references and retains `install_manifest.txt` + `baseline` whenever any overwritten pre-existing file remains.*
 
-### Backup Scope & Storage Location
+### What Is and Is Not Restored
 
-- **Backup Directory:** `~/.config/aether/backups/<TIMESTAMP>_<PID>/` (with `~/.config/aether/backups/latest` pointing atomically to the newest valid snapshot) and install tracking in `~/.config/aether/install_manifest.txt`.
-- **Snapshotted Targets:** Exact pre-install state (`file`, `symlink`, `dir`, or `none`) for:
-  - `/etc/sddm.conf`, `/etc/sddm.conf.d/`, `/etc/sddm.conf.d/10-theme-aether.conf`, and `/usr/share/sddm/themes/aether`
-  - `~/.config/hypr/hyprlock.conf`, `~/.config/hypr/aether-hyprlock.conf`, `~/.config/hypr/aether-colors.conf`, and `~/.config/hypr/scripts/aether-media-status.sh`
-  - `~/.config/hypr/hyprlock-colors.conf` and external dotfile targets are never modified or conflated with `aether-colors.conf`.
+- **Backup Directory & Authority:** Snapshots are stored in `~/.config/aether/backups/<TIMESTAMP>_<PID>/`. On first install, `BASELINE_BACKUP_PATH` in `~/.config/aether/install_manifest.txt` and convenience link `~/.config/aether/backups/baseline` lock in the pre-AETHER state until full restoration succeeds.
+- **Restored Automatically:**
+  - Exact regular files, directories (with permissions/symlinks), and removal of AETHER-created files (`none`).
+  - Exact raw symlink pointers (`relative`, `absolute`, and `dangling`).
+  - Target file contents **only** for AETHER-owned destinations (`aether-hyprlock.conf`, `aether-colors.conf`, `aether-media-status.sh`, SDDM configs/theme) or targets detected as modified during installation (`TARGET_MODIFIED_*=true`).
+- **Preserved (Not Overwritten Automatically):**
+  - External dotfiles (`~/dotfiles/.config/hypr/hyprlock.conf`), user-owned local symlink targets (`user_external`), and `~/.config/hypr/hyprlock-colors.conf` are **never** overwritten by default `restore.sh` unless you explicitly pass `--restore-external-targets`.
 
 ### Recovering Manually or After an Interrupted Install
 
-- **Interrupted install:** Run `./scripts/restore.sh` to roll back immediately, or re-run `./scripts/install.sh` (which detects `INSTALL_STATUS=in_progress` and preserves your clean pre-AETHER baseline backup).
-- **Manual restore:** Copy backed-up payloads directly from `~/.config/aether/backups/latest/` (`.file` entries back to their destination after unlinking any symlink, `.dir` back to `/usr/share/sddm/themes/aether`, and base64-decoded `*_TARGET_B64` strings from `manifest.txt` via `ln -sfn --`). See [Troubleshooting & Recovery](docs/TROUBLESHOOTING.md) for step-by-step instructions.
-
----
+- **Interrupted or Repeated Install:** Run `./scripts/restore.sh` to restore your authoritative baseline, or re-run `./scripts/install.sh` (neither overwrites `BASELINE_BACKUP_PATH` with AETHER files).
+- **Missing Install Manifest:** Neither `restore.sh` nor `uninstall.sh` restores automatically from `latest`/`baseline`; both validate candidate backups, display affected targets, and require explicit `(y/N)` confirmation.
+- **Manual Restore:** Copy payloads directly from `~/.config/aether/backups/baseline/` (`.file` entries after removing any symlink, `.dir` back to `/usr/share/sddm/themes/aether`, and base64-decoded `*_TARGET_B64` links via `ln -sfn --`). See [Troubleshooting & Recovery](docs/TROUBLESHOOTING.md).
 
 ## ✦ Architecture
 
