@@ -97,21 +97,30 @@ hyprlock --config ./hyprlock/aether-hyprlock.conf
 - **Missing Install Manifest:** Neither `restore.sh` nor `uninstall.sh` restores automatically from `latest`/`baseline`; both validate candidate backups, display affected targets, and require explicit `(y/N)` confirmation.
 - **Manual Restore:** Copy payloads directly from `~/.config/aether/backups/baseline/` (`.file` entries after removing any symlink, `.dir` back to `/usr/share/sddm/themes/aether`, and base64-decoded `*_TARGET_B64` links via `ln -sfn --`). See [Troubleshooting & Recovery](docs/TROUBLESHOOTING.md).
 
+## ✦ Assets & Fonts
+
+AETHER ships with empty placeholder asset folders (`assets/`, `sddm/assets/`, `hyprlock/assets/`) and an empty placeholder `shared/` folder (the active QML singleton lives in `sddm/theme/AetherTheme.qml` for self-contained SDDM installation).
+
+- **Default look:** Procedural midnight-violet gradients, glassmorphism cards, live Hyprlock blur, and system `"Sans Serif"` fontconfig fallback require zero external media or bundled fonts.
+- **Custom wallpapers, video loops & audio:** Supply your own permitted local media files via `sddm/theme.conf` (`BackgroundMode`, `BackgroundImage`, `BackgroundVideo`, `PlayMusic`, `MusicFile`). See [Asset Structure, User Media & Licensing](docs/ASSETS.md) and [Design System Specification](docs/DESIGN_SYSTEM.md).
+
 ## ✦ Architecture
 
 ```text
 aether-desktop/
 ├── sddm/                   # Qt 6 QML SDDM Greeter Theme
-│   ├── theme/              # Centralized QML design tokens (AetherTheme)
+│   ├── theme/              # Self-contained QML design tokens (AetherTheme)
 │   ├── components/         # Clock, Inputs, Buttons, Background, Music, Power
 │   └── Main.qml            # Assembled greeter entry point
 ├── hyprlock/               # Standalone Hyprlock Configuration
 │   ├── aether-colors.conf  # Hyprlock color tokens
 │   ├── aether-hyprlock.conf
-│   └── scripts/            # Resilient media query script
+│   └── scripts/            # UTF-8-safe resilient media query script
 ├── scripts/                # lib.sh, backup.sh, install.sh, restore.sh, uninstall.sh
-├── tests/                  # Isolated lifecycle & QML UI regression suites
-└── docs/                   # TROUBLESHOOTING.md & recovery guides
+├── tests/                  # Isolated lifecycle (30 cases) & QML UI regression suites
+├── docs/                   # ASSETS.md, DESIGN_SYSTEM.md & TROUBLESHOOTING.md
+├── assets/                 # Empty user-supplied media placeholder dirs (git-untracked)
+└── shared/                 # Empty Phase 0 skeleton dir (tokens live in sddm/theme/)
 ```
 
 ## ✦ License
