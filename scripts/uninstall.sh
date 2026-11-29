@@ -37,12 +37,12 @@ sddm_dropin_refs_aether() {
 
 any_aether_artifacts_present() {
     [ -L "${HYPR_CONF}" ] && hyprlock_points_to_aether && return 0
-    [ -e "${AETHER_HYPR_CONF}" ] || [ -L "${AETHER_HYPR_CONF}" ] && return 0
-    [ -e "${AETHER_COLORS_CONF}" ] || [ -L "${AETHER_COLORS_CONF}" ] && return 0
-    [ -e "${AETHER_MEDIA_SCRIPT}" ] || [ -L "${AETHER_MEDIA_SCRIPT}" ] && return 0
+    { [ -e "${AETHER_HYPR_CONF}" ] || [ -L "${AETHER_HYPR_CONF}" ]; } && return 0
+    { [ -e "${AETHER_COLORS_CONF}" ] || [ -L "${AETHER_COLORS_CONF}" ]; } && return 0
+    { [ -e "${AETHER_MEDIA_SCRIPT}" ] || [ -L "${AETHER_MEDIA_SCRIPT}" ]; } && return 0
     sddm_dropin_refs_aether && return 0
     [ -d "${SDDM_THEME_DIR}" ] && [ -f "${SDDM_THEME_DIR}/metadata.desktop" ] && return 0
-    [ -L "${BASELINE_LINK}" ] || [ -e "${BASELINE_LINK}" ] && return 0
+    { [ -L "${BASELINE_LINK}" ] || [ -e "${BASELINE_LINK}" ]; } && return 0
     return 1
 }
 
@@ -92,7 +92,6 @@ if [ ! -e "${MANIFEST_LOG}" ] && [ ! -L "${MANIFEST_LOG}" ]; then
     fi
     if [[ "${confirm_fallback}" =~ ^[Yy]$ ]]; then
         "${PROJECT_ROOT}/scripts/restore.sh" "${CANDIDATE}"
-        rm -f -- "${BASELINE_LINK}"
         echo -e "\033[1;32m[SUCCESS]\033[0m Recovered pre-installation state from ${CANDIDATE}."
         exit 0
     fi
