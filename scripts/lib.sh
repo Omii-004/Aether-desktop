@@ -184,14 +184,20 @@ snapshot_entry() {
 
 _tx_write_journal() {
     local tx_file="$1" use_sys="$2" phase="$3" stage_path="$4" bak_path="$5" tmp
-    tmp="$(mktemp)"
-    cat <<EOF > "$tmp"
+    tmp="$(mktemp)" || return 1
+    if ! cat <<EOF > "$tmp"; then
 AETHER_TX=1
 TX_PHASE=${phase}
 STAGE_PATH=${stage_path}
 BAK_PATH=${bak_path}
 EOF
-    _priv_exec "$use_sys" cp -- "$tmp" "$tx_file"
+        rm -f -- "$tmp" 2>/dev/null || true
+        return 1
+    fi
+    if ! _priv_exec "$use_sys" cp -- "$tmp" "$tx_file"; then
+        rm -f -- "$tmp" 2>/dev/null || true
+        return 1
+    fi
     rm -f -- "$tmp"
 }
 
@@ -434,61 +440,97 @@ verify_baseline_authority() {
     validate_backup_dir "$auth_base"
 }
 
+_stream_sddm_cfg() {
+    local cfg="$1"
+    local -a content_cmd=(cat)
+    if [ ! -r "$cfg" ]; then
+        content_cmd=(run_sys cat)
+    fi
+    "${content_cmd[@]}" "$cfg"
+}
+
 sddm_get_theme_current() {
     local cfg="$1"
     [ -f "$cfg" ] || return 1
-    local content_cmd="cat"
-    if [ ! -r "$cfg" ]; then
-        content_cmd="run_sys cat"
-    fi
-    $content_cmd "$cfg" | awk '
-        BEGIN { in_theme = 0; found = 0; last_val = "" }
-        /^[[:space:]]*[#;]/ { next }
-        /^[[:space:]]*\[/ {
-            line = $0
-            sub(/^[[:space:]]*\[[[:space:]]*/, "", line)
-            sub(/[[:space:]]*\].*$/, "", line)
-            in_theme = (line == "Theme")
-            next
-        }
-        in_theme && /^[[:space:]]*Current[[:space:]]*=/ {
-            val = $0
-            sub(/^[[:space:]]*Current[[:space:]]*=[[:space:]]*/, "", val)
-            sub(/[[:space:]]*([#;].*)?$/, "", val)
-            gsub(/\r$/, "", val)
-            c1 = substr(val, 1, 1); c2 = substr(val, length(val), 1)
-            if ((c1 == "\"" && c2 == "\"") || (c1 == "\047" && c2 == "\047")) {
-                val = substr(val, 2, length(val) - 2)
+    (
+        set -o pipefail
+        _stream_sddm_cfg "$cfg" | awk '
+            BEGIN { in_theme = 0; found = 0; last_val = "" }
+            /^[[:space:]]*[#;]/ { next }
+            /^[[:space:]]*\[/ {
+                line = $0
+                sub(/^[[:space:]]*\[[[:space:]]*/, "", line)
+                sub(/[[:space:]]*\].*$/, "", line)
+                in_theme = (line == "Theme")
+                next
             }
-            last_val = val
-            found = 1
-        }
-        END { if (found) { print last_val; exit 0 } exit 1 }
-    '
+            in_theme && /^[[:space:]]*Current[[:space:]]*=/ {
+                val = $0
+                sub(/^[[:space:]]*Current[[:space:]]*=[[:space:]]*/, "", val)
+                sub(/[[:space:]]*([#;].*)?$/, "", val)
+                gsub(/\r$/, "", val)
+                c1 = substr(val, 1, 1); c2 = substr(val, length(val), 1)
+                if ((c1 == "\"" && c2 == "\"") || (c1 == "\047" && c2 == "\047")) {
+                    val = substr(val, 2, length(val) - 2)
+                }
+                last_val = val
+                found = 1
+            }
+            END { if (found) { print last_val; exit 0 } exit 1 }
+        '
+    )
 }
 
 sddm_has_theme_current() {
     sddm_get_theme_current "$1" >/dev/null 2>&1
 }
 
+# Staged-output contract: $out MUST be a separate caller-managed staging path
+# (never $cfg itself or an alias/symlink to $cfg). Uses an internal temp file
+# before moving to $out and routes unreadable configs through run_sys safely.
 sddm_set_theme_current() {
-    local cfg="$1" new_theme="$2" out="$3"
-    awk -v theme="$new_theme" '
-        BEGIN { in_theme = 0; updated = 0 }
-        /^[[:space:]]*[#;]/ { print; next }
-        /^[[:space:]]*\[/ {
-            line = $0
-            sub(/^[[:space:]]*\[[[:space:]]*/, "", line)
-            sub(/[[:space:]]*\].*$/, "", line)
-            in_theme = (line == "Theme")
-            print
-            next
-        }
-        in_theme && /^[[:space:]]*Current[[:space:]]*=/ && !updated {
-            print "Current=" theme
-            updated = 1
-            next
-        }
-        { print }
-    ' "$cfg" > "$out"
+    local cfg="$1" new_theme="$2" out="$3" stage_out=""
+    if [ -z "$cfg" ] || [ -z "$out" ]; then
+        echo "[ERROR] sddm_set_theme_current requires input and output paths." >&2
+        return 1
+    fi
+    if [ ! -f "$cfg" ]; then
+        echo "[ERROR] SDDM config not found: ${cfg}" >&2
+        return 1
+    fi
+    if { [ -e "$out" ] && [ "$cfg" -ef "$out" ]; } || [ "$(canon_path "$cfg")" = "$(canon_path "$out")" ]; then
+        echo "[ERROR] Refusing in-place overwrite in sddm_set_theme_current: out aliases cfg (${cfg})." >&2
+        return 1
+    fi
+
+    stage_out="$(mktemp "${out}.XXXXXX")" || return 1
+    if ! (
+        set -o pipefail
+        _stream_sddm_cfg "$cfg" | awk -v theme="$new_theme" '
+            BEGIN { in_theme = 0; updated = 0 }
+            /^[[:space:]]*[#;]/ { print; next }
+            /^[[:space:]]*\[/ {
+                line = $0
+                sub(/^[[:space:]]*\[[[:space:]]*/, "", line)
+                sub(/[[:space:]]*\].*$/, "", line)
+                in_theme = (line == "Theme")
+                print
+                next
+            }
+            in_theme && /^[[:space:]]*Current[[:space:]]*=/ && !updated {
+                print "Current=" theme
+                updated = 1
+                next
+            }
+            { print }
+        '
+    ) > "$stage_out"; then
+        rm -f -- "$stage_out" 2>/dev/null || true
+        return 1
+    fi
+
+    if ! mv -f -- "$stage_out" "$out"; then
+        rm -f -- "$stage_out" 2>/dev/null || true
+        return 1
+    fi
 }
