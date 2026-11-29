@@ -73,7 +73,10 @@ setup_case() {
         export AETHER_SYS_ROOT="${CASE_DIR}/sys"
     fi
     export AETHER_TEST_NO_SUDO=1
-    unset AETHER_TEST_SUDO_SHIM AETHER_TEST_FAIL_RENAME_DEST AETHER_RESTORE_EXTERNAL_TARGETS || true
+    unset AETHER_TEST_SUDO_SHIM AETHER_TEST_FAIL_RENAME_DEST AETHER_RESTORE_EXTERNAL_TARGETS \
+          AETHER_STATE_DIR BACKUP_ROOT BASELINE_LINK LATEST_LINK MANIFEST_LOG \
+          SDDM_CONF SDDM_CONF_D SDDM_DROPIN SDDM_THEME_DIR \
+          HYPR_DIR HYPR_SCRIPTS_DIR HYPR_CONF AETHER_HYPR_CONF AETHER_COLORS_CONF AETHER_MEDIA_SCRIPT || true
     export AETHER_QT_MULTIMEDIA_DIR="${CASE_DIR}/qtmm"
     mkdir -p -- "${HOME}" "${AETHER_SYS_ROOT}/etc" "${AETHER_SYS_ROOT}/usr/share/sddm/themes" "${AETHER_QT_MULTIMEDIA_DIR}"
     case "${HOME}:${AETHER_SYS_ROOT}" in
@@ -397,6 +400,7 @@ test_18_symlink_ownership() {
     bdir="$(readlink -f -- "${HOME}/.config/aether/backups/baseline")"
     bmf="${bdir}/manifest.txt"
     source "${SCRIPTS_DIR}/lib.sh"
+    aether_init_paths
     assert_eq "$(get_kv "${bmf}" "HYPRLOCK_CONF_TARGET_OWNERSHIP")" "user_external" "user file inside ~/.config/hypr not inferred AETHER-owned"
 
     # Simulate user modifying their own file while AETHER is installed
@@ -541,6 +545,7 @@ test_22_installer_eof() {
 test_23_quoted_sddm_ini() {
     setup_case "t23"
     source "${SCRIPTS_DIR}/lib.sh"
+    aether_init_paths
     cat <<'EOF' > "${AETHER_SYS_ROOT}/etc/sddm.conf"
 [Autologin]
 Current="keep_quoted"
@@ -658,6 +663,199 @@ test_26_missing_manifest_confirmation() {
     assert_absent "${HOME}/.config/aether/backups/baseline" "baseline link cleared"
 }
 
+# 27. L5: Restore/uninstall never delete baseline or manifest on empty AUTH_REAL / fallback
+test_27_restore_auth_real_guards() {
+    # Subcase A: Corrupted manifest + explicit restore of non-baseline retains manifest & baseline
+    setup_case "t27a"
+    mkdir -p -- "${HOME}/.config/hypr"
+    printf 'orig\n' > "${HOME}/.config/hypr/hyprlock.conf"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    "${SCRIPTS_DIR}/backup.sh" >/dev/null
+    local latest_snap
+    latest_snap="$(readlink -f -- "${HOME}/.config/aether/backups/latest")"
+    sed -i 's/^INSTALL_STATUS=.*/INSTALL_STATUS=corrupted/' "${HOME}/.config/aether/install_manifest.txt"
+    "${SCRIPTS_DIR}/restore.sh" "${latest_snap}" >/dev/null
+    [ -f "${HOME}/.config/aether/install_manifest.txt" ] || { fail_msg "corrupt manifest deleted on non-baseline restore"; return 1; }
+    [ -L "${HOME}/.config/aether/backups/baseline" ] || { fail_msg "baseline deleted on corrupt manifest + explicit restore"; return 1; }
+
+    # Subcase B: Valid manifest with unresolvable BASELINE_BACKUP_PATH parent + explicit restore
+    setup_case "t27b"
+    mkdir -p -- "${HOME}/.config/hypr"
+    printf 'orig\n' > "${HOME}/.config/hypr/hyprlock.conf"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    "${SCRIPTS_DIR}/backup.sh" >/dev/null
+    latest_snap="$(readlink -f -- "${HOME}/.config/aether/backups/latest")"
+    sed -i "s|^BASELINE_BACKUP_PATH=.*|BASELINE_BACKUP_PATH=${CASE_DIR}/missing_parent/base|" "${HOME}/.config/aether/install_manifest.txt"
+    "${SCRIPTS_DIR}/restore.sh" "${latest_snap}" >/dev/null
+    [ -f "${HOME}/.config/aether/install_manifest.txt" ] || { fail_msg "manifest deleted when baseline parent unreachable"; return 1; }
+    [ -L "${HOME}/.config/aether/backups/baseline" ] || { fail_msg "baseline deleted when baseline parent unreachable"; return 1; }
+
+    # Subcase C: Missing manifest + unavailable baseline falls back to latest (restore.sh & uninstall.sh)
+    setup_case "t27c"
+    mkdir -p -- "${HOME}/.config/hypr"
+    printf 'orig\n' > "${HOME}/.config/hypr/hyprlock.conf"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    "${SCRIPTS_DIR}/backup.sh" >/dev/null
+    ln -sfn -- "${CASE_DIR}/offline/base" "${HOME}/.config/aether/backups/baseline"
+    rm -f -- "${HOME}/.config/aether/install_manifest.txt"
+    printf 'y\n' | "${SCRIPTS_DIR}/restore.sh" >/dev/null
+    assert_symlink_target "${HOME}/.config/aether/backups/baseline" "${CASE_DIR}/offline/base" "restore fallback kept baseline pointer"
+    printf 'y\n' | "${SCRIPTS_DIR}/uninstall.sh" >/dev/null
+    assert_symlink_target "${HOME}/.config/aether/backups/baseline" "${CASE_DIR}/offline/base" "uninstall fallback kept baseline pointer"
+
+    # Subcase D: Missing manifest + explicit non-baseline restore keeps existing valid baseline link
+    setup_case "t27d"
+    mkdir -p -- "${HOME}/.config/hypr"
+    printf 'orig\n' > "${HOME}/.config/hypr/hyprlock.conf"
+    printf 'n\ny\n' | "${SCRIPTS_DIR}/install.sh" >/dev/null
+    "${SCRIPTS_DIR}/backup.sh" >/dev/null
+    local orig_base
+    orig_base="$(readlink -f -- "${HOME}/.config/aether/backups/baseline")"
+    latest_snap="$(readlink -f -- "${HOME}/.config/aether/backups/latest")"
+    rm -f -- "${HOME}/.config/aether/install_manifest.txt"
+    "${SCRIPTS_DIR}/restore.sh" "${latest_snap}" >/dev/null
+    assert_eq "$(readlink -f -- "${HOME}/.config/aether/backups/baseline")" "${orig_base}" "explicit non-baseline restore kept baseline pointer"
+
+    # Restoring the actual baseline clears baseline pointer cleanly
+    "${SCRIPTS_DIR}/restore.sh" "${orig_base}" >/dev/null
+    assert_absent "${HOME}/.config/aether/backups/baseline" "restoring baseline clears baseline link"
+}
+
+# 28. M-2 & M-3: sddm_set_theme_current aliasing guard & array-based privileged reads
+test_28_sddm_ini_safety_and_priv() {
+    setup_case "t28"
+    source "${SCRIPTS_DIR}/lib.sh"
+    local cfg="${CASE_DIR}/sddm with spaces.conf"
+    local link_alias="${CASE_DIR}/alias.conf"
+    printf '[Theme]\nCurrent=breeze\n' > "${cfg}"
+    ln -s -- "${cfg}" "${link_alias}"
+
+    if sddm_set_theme_current "${cfg}" "aether" "${cfg}" 2>/dev/null; then
+        fail_msg "sddm_set_theme_current accepted out == cfg"
+        return 1
+    fi
+    if sddm_set_theme_current "${cfg}" "aether" "${link_alias}" 2>/dev/null; then
+        fail_msg "sddm_set_theme_current accepted symlink alias"
+        return 1
+    fi
+    assert_file_content "${cfg}" $'[Theme]\nCurrent=breeze' "rejected self-overwrite left cfg byte-identical"
+
+    local out="${CASE_DIR}/staged.conf"
+    (
+        IFS=":"
+        assert_eq "$(sddm_get_theme_current "${cfg}")" "breeze" "array read preserves spaces under custom IFS"
+        sddm_set_theme_current "${cfg}" "aether" "${out}"
+    )
+    assert_file_content "${out}" $'[Theme]\nCurrent=aether' "staged write succeeded under custom IFS"
+
+    # Unreadable 000 file routed via run_sys cat array under custom IFS
+    if [ "${EUID}" -ne 0 ]; then
+        local priv_cfg="${CASE_DIR}/priv_sddm.conf"
+        local priv_out="${CASE_DIR}/priv_out.conf"
+        printf '[Theme]\nCurrent="priv_breeze"\n' > "${priv_cfg}"
+        cat <<EOF > "${CASE_DIR}/cat_shim.sh"
+#!/usr/bin/env bash
+if [ "\$1" = "cat" ]; then
+    printf '[Theme]\nCurrent="priv_breeze"\n'
+    exit 0
+fi
+exit 1
+EOF
+        chmod +x "${CASE_DIR}/cat_shim.sh"
+        chmod 000 "${priv_cfg}"
+        export AETHER_TEST_SUDO_SHIM="${CASE_DIR}/cat_shim.sh"
+        (
+            IFS=":"
+            assert_eq "$(sddm_get_theme_current "${priv_cfg}")" "priv_breeze" "privileged sddm_get_theme_current array works under custom IFS"
+            sddm_set_theme_current "${priv_cfg}" "aether" "${priv_out}"
+        )
+        chmod 644 "${priv_cfg}"
+        assert_file_content "${priv_out}" $'[Theme]\nCurrent=aether' "privileged sddm_set_theme_current works"
+    fi
+}
+
+# 29. L7: _tx_write_journal cleans up temp files on write/copy failures
+test_29_journal_temp_cleanup() {
+    if [ "${EUID}" -eq 0 ]; then
+        return 0
+    fi
+    setup_case "t29"
+    source "${SCRIPTS_DIR}/lib.sh"
+    local iso_tmp="${CASE_DIR}/iso_tmp" ro_dir="${CASE_DIR}/ro_dir"
+    mkdir -p -- "${iso_tmp}" "${ro_dir}"
+    chmod 555 "${ro_dir}"
+    (
+        export TMPDIR="${iso_tmp}"
+        if _tx_write_journal "${ro_dir}/item.aether_tx" 0 "staging" "a" "b" 2>/dev/null; then
+            exit 2
+        fi
+    )
+    local rc=$?
+    chmod 755 "${ro_dir}"
+    assert_eq "${rc}" "0" "_tx_write_journal failure handled cleanly"
+    assert_eq "$(find "${iso_tmp}" -mindepth 1 | wc -l)" "0" "no orphaned temp files leaked on journal error"
+}
+
+# 30. L3 & L4: media-status shebang + UTF-8 marquee handling across C/POSIX/UTF-8 locales
+test_30_media_status_utf8_marquee() {
+    setup_case "t30"
+    local media_script="${PROJECT_ROOT}/hyprlock/scripts/media-status.sh"
+    assert_eq "$(head -n 1 "${media_script}")" "#!/usr/bin/env bash" "media-status.sh uses env bash shebang"
+
+    # Graceful exit when playerctl is absent
+    local empty_bin="${CASE_DIR}/no_playerctl_bin" out
+    mkdir -p -- "${empty_bin}"
+    ln -s -- "$(command -v bash)" "${empty_bin}/bash"
+    ln -s -- "$(command -v date)" "${empty_bin}/date"
+    out="$(PATH="${empty_bin}" "${media_script}")"
+    assert_eq "${out}" "" "media-status exits cleanly without output when playerctl absent"
+
+    # Verify UTF-8 marquee slicing across locales and scripts (Japanese, Arabic, Emoji, Accented)
+    source "${media_script}"
+    local samples=(
+        $'君の名は・夢灯籠|RADWIMPS 音楽テスト文字列タイトルサンプル'
+        $'موسيقى هادئة في سماء الليل|فنان عربي معروف جداً للتجربة'
+        $'Midnight Voyage 🌙✨🎶🚀|Astral Synthwave Soundtrack Mix'
+        $'Café Lumière — Chansons d’été|Élodie & Chloé Sérénade'
+    )
+    local loc entry title artist epoch rendered
+    for loc in C POSIX C.UTF-8 en_US.UTF-8; do
+        LC_ALL="$loc" locale >/dev/null 2>&1 || continue
+        for entry in "${samples[@]}"; do
+            title="${entry%%|*}"
+            artist="${entry#*|}"
+            for epoch in 0 1 2 5 11 19 27 43; do
+                rendered="$(LC_ALL="$loc" bash -c 'source "$1"; _aether_format_marquee "$2" "$3" "$4"' _ "${media_script}" "${title}" "${artist}" "${epoch}")"
+                [ -n "${rendered}" ] || { fail_msg "empty marquee output (loc=${loc}, title=${title})"; return 1; }
+                printf '%s' "${rendered}" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || {
+                    fail_msg "invalid UTF-8 output for loc=${loc} epoch=${epoch}: ${title}"
+                    return 1
+                }
+            done
+        done
+    done
+
+    # Mock playerctl end-to-end under LC_ALL=C
+    local mock_bin="${CASE_DIR}/mock_bin"
+    mkdir -p -- "${mock_bin}"
+    cat <<'EOF' > "${mock_bin}/playerctl"
+#!/usr/bin/env bash
+case "$*" in
+    "-l") echo "mockplayer" ;;
+    *" status") echo "Playing" ;;
+    *"{{ title }}"*) echo "君の名は・夢灯籠 🌙" ;;
+    *"{{ artist }}"*) echo "موسيقى — Café" ;;
+esac
+EOF
+    chmod +x "${mock_bin}/playerctl"
+    rendered="$(LC_ALL=C PATH="${mock_bin}:${PATH}" "${media_script}")"
+    printf '%s' "${rendered}" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || {
+        fail_msg "end-to-end mock playerctl produced invalid UTF-8"
+        return 1
+    }
+    assert_eq "$(LC_ALL=C PATH="${mock_bin}:${PATH}" "${media_script}" icon-play)" "Ⅱ" "icon-play reflects Playing state"
+}
+
 run_case "01. No existing Hyprlock config" test_01_no_existing_hyprlock
 run_case "02. Existing regular Hyprlock config" test_02_existing_regular_hyprlock
 run_case "03. Existing Hyprlock symlink (external preserved)" test_03_existing_hyprlock_symlink
@@ -684,6 +882,10 @@ run_case "23. Quoted SDDM INI values normalized & protected" test_23_quoted_sddm
 run_case "24. Crash-safe swap rollback, recovery, & unknown temp protection" test_24_crash_safe_swaps
 run_case "25. Nested unreadable dirs preserve perms & route privileged read" test_25_nested_root_simulation
 run_case "26. Missing manifest requires explicit confirmation" test_26_missing_manifest_confirmation
+run_case "27. Empty AUTH_REAL / missing-manifest fallback guards (L5)" test_27_restore_auth_real_guards
+run_case "28. SDDM INI aliasing guard & array privileged reads (M-2/M-3)" test_28_sddm_ini_safety_and_priv
+run_case "29. Journal write failure cleans temp file (L7)" test_29_journal_temp_cleanup
+run_case "30. Media status shebang & UTF-8 marquee across locales (L3/L4)" test_30_media_status_utf8_marquee
 
 echo ""
 echo "Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed."
