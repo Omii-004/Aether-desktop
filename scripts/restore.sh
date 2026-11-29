@@ -71,6 +71,9 @@ else
         echo -e "\033[1;31m[ERROR]\033[0m No install manifest or valid backup snapshot found." >&2
         exit 1
     fi
+    if { [ -L "${BASELINE_LINK}" ] || [ -e "${BASELINE_LINK}" ]; } && [ "${CANDIDATE}" != "$(readlink -f -- "${BASELINE_LINK}" 2>/dev/null || true)" ]; then
+        echo -e "\033[1;33m[WARNING]\033[0m Baseline pointer (${BASELINE_LINK}) is unavailable or unvalidated; fallback selected ${CANDIDATE}."
+    fi
 
     BMF_CAND="${CANDIDATE}/manifest.txt"
     echo -e "\033[1;33m[WARNING]\033[0m Install manifest is missing (${MANIFEST_LOG})."
@@ -130,12 +133,19 @@ if [ "$(get_kv "${MANIFEST}" "HYPR_DIR_PREEXISTED")" = "false" ] && [ -d "${HYPR
     rmdir -- "${HYPR_DIR}" 2>/dev/null || true
 fi
 
-# Clear baseline authority references ONLY after full restoration of baseline succeeds
+# Clear baseline authority references ONLY when the authoritative baseline itself was restored
 AUTH_REAL="$(readlink -f -- "${AUTH_BASELINE:-}" 2>/dev/null || true)"
-if [ -z "${AUTH_REAL}" ] || [ "${REAL_BACKUP_PATH}" = "${AUTH_REAL}" ]; then
-    rm -f -- "${BASELINE_LINK}" "${MANIFEST_LOG}"
-else
-    echo "  [INFO] Restored custom snapshot; authoritative baseline (${AUTH_BASELINE}) retained."
+BASE_LINK_REAL="$(readlink -f -- "${BASELINE_LINK}" 2>/dev/null || true)"
+if [ -e "${MANIFEST_LOG}" ] || [ -L "${MANIFEST_LOG}" ]; then
+    if [ -n "${AUTH_REAL}" ] && [ "${REAL_BACKUP_PATH}" = "${AUTH_REAL}" ]; then
+        rm -f -- "${BASELINE_LINK}" "${MANIFEST_LOG}"
+    else
+        echo "  [INFO] Restored non-baseline snapshot; recovery manifest and baseline pointer retained."
+    fi
+elif [ -n "${BASE_LINK_REAL}" ] && [ "${REAL_BACKUP_PATH}" = "${BASE_LINK_REAL}" ]; then
+    rm -f -- "${BASELINE_LINK}"
+elif [ -L "${BASELINE_LINK}" ] || [ -e "${BASELINE_LINK}" ]; then
+    echo "  [INFO] Restored non-baseline snapshot; existing baseline pointer (${BASELINE_LINK}) retained."
 fi
 
 echo -e "\033[1;32m[SUCCESS]\033[0m Full system restoration completed cleanly!"
