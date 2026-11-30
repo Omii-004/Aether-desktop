@@ -35,7 +35,11 @@ AETHER replaces the disjointed login and locking experience with a coordinated, 
 - **Display Manager**: SDDM (`0.21+`) with `sddm-greeter-qt6`
 - **Dependencies**:
   ```bash
-  sudo pacman -S qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg hyprlock sddm
+  # Required — installer verifies these:
+  sudo pacman -S sddm hyprlock qt6-multimedia qt6-multimedia-ffmpeg
+
+  # Recommended — UI symbols (❖ ♪ Ⅱ ⏾) render as boxes without these:
+  sudo pacman -S noto-fonts noto-fonts-emoji
   ```
   *(Optional: `playerctl` for lockscreen media controls)*
 
